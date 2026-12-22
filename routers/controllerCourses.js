@@ -1,7 +1,10 @@
 import { db } from "../config/db.js";
 import { Router } from "express";
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { courseSchema } from '../validation/schemas.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 
 // Obtener todos los cursos por escuela
 router.get("/", async (req, res) => {
@@ -19,7 +22,7 @@ router.get("/", async (req, res) => {
 });
 
 // Crear curso
-router.post("/", async (req, res) => {
+router.post("/", validate(courseSchema), async (req, res) => {
     try {
         const { name, description, fk_school_id } = req.body;
         if (!name || !fk_school_id) return res.status(400).json({ error: "Faltan datos (name, fk_school_id)" });
@@ -37,14 +40,14 @@ router.post("/", async (req, res) => {
 });
 
 // Actualizar curso
-router.put("/:id", async (req, res) => {
+router.put("/:id", validate(courseSchema), async (req, res) => {
     try {
         const { id } = req.params;
         const { name, description } = req.body;
         if (!name) return res.status(400).json({ error: "El nombre es obligatorio" });
 
-        const query = `UPDATE courses SET name = $1, description = $2 WHERE id = $3 RETURNING *;`;
-        const result = await db.query(query, [name, description, id]);
+        const query = `UPDATE courses SET name = $1, description = $2 WHERE id = $3 AND fk_school_id = $4 RETURNING *;`;
+        const result = await db.query(query, [name, description, id, req.auth.schoolId]);
 
         if (result.rowCount === 0) return res.status(404).json({ error: "Curso no encontrado" });
         res.status(200).json({ message: "Curso actualizado", data: result.rows[0] });
@@ -58,8 +61,8 @@ router.put("/:id", async (req, res) => {
 router.delete("/:id", async (req, res) => {
     try {
         const { id } = req.params;
-        const query = `DELETE FROM courses WHERE id = $1 RETURNING *;`;
-        const result = await db.query(query, [id]);
+        const query = `DELETE FROM courses WHERE id = $1 AND fk_school_id = $2 RETURNING *;`;
+        const result = await db.query(query, [id, req.auth.schoolId]);
 
         if (result.rowCount === 0) return res.status(404).json({ error: "Curso no encontrado" });
         res.status(200).json({ message: "Curso eliminado", data: result.rows[0] });

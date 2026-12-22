@@ -1,7 +1,10 @@
 import { db } from "../config/db.js";
 import { Router } from "express";
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { levelCreateSchema, levelUpdateSchema } from '../validation/schemas.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 
 // Obtener todos los niveles por escuela
 router.get("/", async (req, res) => {
@@ -19,7 +22,7 @@ router.get("/", async (req, res) => {
 });
 
 // Crear nivel
-router.post("/", async (req, res) => {
+router.post("/", validate(levelCreateSchema), async (req, res) => {
     try {
         const { name, fk_school_id } = req.body;
         if (!name || !fk_school_id) return res.status(400).json({ error: "Faltan datos (name, fk_school_id)" });
@@ -37,14 +40,14 @@ router.post("/", async (req, res) => {
 });
 
 // Actualizar nivel
-router.put("/:id", async (req, res) => {
+router.put("/:id", validate(levelUpdateSchema), async (req, res) => {
     try {
         const { id } = req.params;
         const { name } = req.body;
         if (!name) return res.status(400).json({ error: "El nombre es obligatorio" });
 
-        const query = `UPDATE levels SET name = $1 WHERE id = $2 RETURNING *;`;
-        const result = await db.query(query, [name, id]);
+        const query = `UPDATE levels SET name = $1 WHERE id = $2 AND fk_school_id = $3 RETURNING *;`;
+        const result = await db.query(query, [name, id, req.auth.schoolId]);
 
         if (result.rowCount === 0) return res.status(404).json({ error: "Nivel no encontrado" });
         res.status(200).json({ message: "Nivel actualizado", data: result.rows[0] });
@@ -58,8 +61,8 @@ router.put("/:id", async (req, res) => {
 router.delete("/:id", async (req, res) => {
     try {
         const { id } = req.params;
-        const query = `DELETE FROM levels WHERE id = $1 RETURNING *;`;
-        const result = await db.query(query, [id]);
+        const query = `DELETE FROM levels WHERE id = $1 AND fk_school_id = $2 RETURNING *;`;
+        const result = await db.query(query, [id, req.auth.schoolId]);
 
         if (result.rowCount === 0) return res.status(404).json({ error: "Nivel no encontrado" });
         res.status(200).json({ message: "Nivel eliminado", data: result.rows[0] });

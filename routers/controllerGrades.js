@@ -1,12 +1,19 @@
 import { db } from "../config/db.js";
 import { Router } from "express";
+import { refsBelongToSchool, INVALID_REFERENCE } from "../utils/tenant.js";
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { gradeSchema } from '../validation/schemas.js';
+import { periodFromQuery } from '../utils/periodFilter.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 
 router.get("/", async (req, res) => {
     try {
         const { fk_school_id } = req.query;
 		if (!fk_school_id) return res.status(400).json({ error: "Falta fk_school_id" });
+        const period = periodFromQuery(req, res);
+        if (period === undefined) return;
 
         const result = await db.query(`SELECT 
                                     c.id,
@@ -30,7 +37,8 @@ router.get("/", async (req, res) => {
                                     ON c.fk_course_id = cu.id
                                 INNER JOIN academic_periods ap
                                     On c.fk_academic_periods = ap.id
-                                WHERE c.fk_school_id = $1 ORDER BY c.id DESC;`, [fk_school_id]);
+                                WHERE c.fk_school_id = $1 AND ($2::int IS NULL OR c.fk_academic_periods = $2)
+                                ORDER BY c.id DESC;`, [fk_school_id, period]);
         res.status(200).json({ data: result.rows });
     } catch (error) {
         console.error("Error al obtener calificaciones:", error);
@@ -39,12 +47,15 @@ router.get("/", async (req, res) => {
 });
 
 
-router.post("/", async (req, res) => {
+router.post("/", validate(gradeSchema), async (req, res) => {
     try {
         const { fk_student_id, fk_course_id, fk_academic_periods, nota, tipo_evaluacion, fk_school_id } = req.body;
 
         if (!fk_student_id || !fk_course_id || !fk_academic_periods || nota === undefined || !tipo_evaluacion || !fk_school_id) {
             return res.status(400).json({ error: "Faltan datos obligatorios" });
+        }
+        if (!(await refsBelongToSchool(db, req.auth.schoolId, { student: fk_student_id, courses: fk_course_id, academic_periods: fk_academic_periods }))) {
+            return res.status(400).json(INVALID_REFERENCE);
         }
 
         const result = await db.query(`
@@ -64,19 +75,22 @@ router.post("/", async (req, res) => {
     }
 });
 
-router.put("/:id", async (req, res) => {
+router.put("/:id", validate(gradeSchema), async (req, res) => {
     try {
         const { fk_student_id, fk_course_id, fk_academic_periods, nota, tipo_evaluacion, fk_school_id } = req.body;
 
         if (!fk_student_id || !fk_course_id || !fk_academic_periods || nota === undefined || !tipo_evaluacion || !fk_school_id) {
             return res.status(400).json({ error: "Faltan datos obligatorios" });
         }
+        if (!(await refsBelongToSchool(db, req.auth.schoolId, { student: fk_student_id, courses: fk_course_id, academic_periods: fk_academic_periods }))) {
+            return res.status(400).json(INVALID_REFERENCE);
+        }
 
         const result = await db.query(`
             UPDATE calificaciones
             SET fk_student_id = $1, fk_course_id = $2, fk_academic_periods = $3,
                 nota = $4, tipo_evaluacion = $5, fk_school_id = $6
-            WHERE id = $7
+            WHERE id = $7 AND fk_school_id = $6
             RETURNING *;
         `, [fk_student_id, fk_course_id, fk_academic_periods, nota, tipo_evaluacion, fk_school_id, req.params.id]);
 
@@ -97,8 +111,8 @@ router.put("/:id", async (req, res) => {
 router.delete("/:id", async (req, res) => {
     try {
         const result = await db.query(
-            "DELETE FROM calificaciones WHERE id = $1 RETURNING *;",
-            [req.params.id]
+            "DELETE FROM calificaciones WHERE id = $1 AND fk_school_id = $2 RETURNING *;",
+            [req.params.id, req.auth.schoolId]
         );
 
         if (result.rowCount === 0) {

@@ -1,22 +1,51 @@
 {
   "dependencies": {
     "bcrypt": "^6.0.0",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
-    "pg": "^8.22.0"
+    "node-pg-migrate": "^9.0.1",
+    "pg": "^8.22.0",
+    "zod": "^4.6.7"
   },
   "name": "node_sistema_educativo",
   "version": "1.0.0",
   "main": "db.js",
   "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node server.js"
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
+    "start": "node server.js",
+    "migrate": "node-pg-migrate up -m migrations",
+    "migrate:down": "node-pg-migrate down -m migrations",
+    "migrate:create": "node-pg-migrate create -m migrations",
+    "prestart": "npm run migrate",
+    "create-superadmin": "node scripts/create-superadmin.js",
+    "restore-admin": "node scripts/restore-admin.js",
+    "facturar": "node scripts/facturar.js",
+    "simular-mes": "node scripts/simular-mes.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": ""
+  "description": "",
+  "devDependencies": {
+    "jest": "^30.5.2",
+    "supertest": "^7.3.2"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "transform": {},
+    "setupFiles": [
+      "<rootDir>/tests/setup-env.cjs"
+    ],
+    "globalSetup": "<rootDir>/tests/global-setup.js",
+    "testMatch": [
+      "<rootDir>/tests/**/*.test.js"
+    ],
+    "testTimeout": 20000
+  }
 }

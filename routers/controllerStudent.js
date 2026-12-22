@@ -1,7 +1,10 @@
 import { Router } from "express";
 import { db } from '../config/db.js';
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { studentSchema } from '../validation/schemas.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 // obtener todos los Estudiantes por School
 router.get("/", async (req, res) => {
     try {
@@ -32,7 +35,7 @@ router.get("/", async (req, res) => {
 });
 
 // Crear Persona y Estudiante
-router.post('/', async (req, res) => {
+router.post('/', validate(studentSchema), async (req, res) => {
     const client = await db.connect(); 
 
     try {
@@ -85,7 +88,7 @@ router.post('/', async (req, res) => {
 });
 
 // Actualizar Persona y Estudiante
-router.put('/:id', async (req, res) => {
+router.put('/:id', validate(studentSchema), async (req, res) => {
     const client = await db.connect();
 
     try {
@@ -95,7 +98,7 @@ router.put('/:id', async (req, res) => {
         await client.query('BEGIN');
 
         // Se Traea a el estudiante
-        const findStudent = await client.query(`SELECT fk_people_id FROM student WHERE id = $1`, [studentId]);
+        const findStudent = await client.query(`SELECT t.fk_people_id FROM student t JOIN people p ON p.id = t.fk_people_id WHERE t.id = $1 AND p.fk_school_id = $2`, [studentId, req.auth.schoolId]);
         
         // Verificamos si el estudiante se encontro
         if (findStudent.rowCount === 0) {
@@ -146,11 +149,11 @@ router.delete('/:id', async (req, res) => {
         
         const queryDelete = `
             DELETE FROM people 
-            WHERE id = $1 
+            WHERE id = $1 AND fk_school_id = $2
             RETURNING *;
         `;
         
-        const result = await db.query(queryDelete, [peopleId]);
+        const result = await db.query(queryDelete, [peopleId, req.auth.schoolId]);
 
         if (result.rowCount === 0) {
             return res.status(404).json({ error: "Estudiante no encontrado" });

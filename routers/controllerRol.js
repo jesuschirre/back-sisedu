@@ -1,7 +1,16 @@
 import { db } from "../config/db.js";
 import { Router } from "express";
+import { actorCanAssignRole, actorHasPermissionIds, ESCALATION_ERROR } from "../middleware/permissions.js";
+import { isSystemRole, userHasRole, criticalPermissionsRemoved, SYSTEM_ROLE_ERROR, OWN_CRITICAL_ERROR, OWN_ROLE_DELETE_ERROR } from '../utils/admins.js';
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { rolSchema } from '../validation/schemas.js';
 
 const router = Router();
+router.param('id', checkIdParam);
+
+// listPermiss debe ser una lista de ids enteros de permisos (puede estar vacía)
+const validPermissionList = (list) =>
+    Array.isArray(list) && list.length <= 500 && list.every((id) => Number.isInteger(Number(id)) && Number(id) > 0);
 
 // Obtener roles y sus permisos por escuela
 router.get("/", async (req , res) => {
@@ -13,7 +22,7 @@ router.get("/", async (req , res) => {
         }
         const queryRol = `
             SELECT 
-                r.id, r.name, r.description, r.fk_school_id,
+                r.id, r.name, r.description, r.fk_school_id, r.is_system,
                 COALESCE(json_agg(rp.fk_permission_id) FILTER (WHERE rp.fk_permission_id IS NOT NULL), '[]') AS permissions
             FROM rol r
             LEFT JOIN rol_permission rp ON r.id = rp.fk_rol_id
@@ -34,7 +43,7 @@ router.get("/", async (req , res) => {
 });
 
 // Crear un rol y asignar permisos
-router.post("/", async (req, res) => {
+router.post("/", validate(rolSchema), async (req, res) => {
     const client = await db.connect();
 
     try {
@@ -43,6 +52,15 @@ router.post("/", async (req, res) => {
         if (!name || !fk_school_id || !listPermiss) {
             return res.status(400).json({ error: "Faltan datos obligatorios (name, fk_school_id, listPermiss)" });
         }
+
+        if (!validPermissionList(listPermiss)) {
+            return res.status(400).json({ error: "listPermiss debe ser una lista de ids de permisos" });
+        }
+        // Anti-escalada: solo se pueden dar permisos que uno mismo tiene
+        if (!(await actorHasPermissionIds(req.auth, listPermiss))) {
+            return res.status(403).json(ESCALATION_ERROR);
+        }
+
 
         await client.query("BEGIN");
 
@@ -79,6 +97,10 @@ router.post("/", async (req, res) => {
     } catch (error) {
         await client.query("ROLLBACK");
 
+        if (error.code === '23503') {
+            return res.status(400).json({ error: "Uno de los permisos no existe" });
+        }
+
         if (error.code === '23505') {
             return res.status(409).json({ error: "El nombre del rol ya existe en esta escuela." });
         }
@@ -91,15 +113,39 @@ router.post("/", async (req, res) => {
 });
 
 // Actualizar rol y sus permisos
-router.put("/:id", async (req, res) => {
+router.put("/:id", validate(rolSchema), async (req, res) => {
     const client = await db.connect();
 
     try {
         const rolId = req.params.id;
         const { name, description, fk_school_id, listPermiss } = req.body;
 
+        // El rol de administrador del colegio no se toca por la API (tiene todos los permisos siempre)
+        if (await isSystemRole(db, rolId)) {
+            return res.status(403).json(SYSTEM_ROLE_ERROR);
+        }
+
+        // Tampoco se puede modificar un rol que tiene permisos que uno no tiene (p. ej. vaciar el de director)
+        if (!(await actorCanAssignRole(req.auth, rolId))) {
+            return res.status(403).json(ESCALATION_ERROR);
+        }
+
         if (!name || !fk_school_id || !listPermiss) {
             return res.status(400).json({ error: "El nombre, fk_school_id y la lista de Permisos son obligatorios" });
+        }
+
+        if (!validPermissionList(listPermiss)) {
+            return res.status(400).json({ error: "listPermiss debe ser una lista de ids de permisos" });
+        }
+        // Anti-escalada: solo se pueden dar permisos que uno mismo tiene
+        if (!(await actorHasPermissionIds(req.auth, listPermiss))) {
+            return res.status(403).json(ESCALATION_ERROR);
+        }
+
+        // Nadie se quita permisos críticos (roles y usuarios) a través de su propio rol
+        if (!req.auth.isSuperadmin && await userHasRole(db, req.auth.userId, rolId)
+            && (await criticalPermissionsRemoved(db, rolId, listPermiss)).length > 0) {
+            return res.status(403).json(OWN_CRITICAL_ERROR);
         }
 
         await client.query("BEGIN");
@@ -108,10 +154,10 @@ router.put("/:id", async (req, res) => {
         const queryUpdate = `
             UPDATE rol 
             SET name = $1, description = $2
-            WHERE id = $3
+            WHERE id = $3 AND fk_school_id = $4
             RETURNING *;
         `;
-        const resultRol = await client.query(queryUpdate, [name, description, rolId]);
+        const resultRol = await client.query(queryUpdate, [name, description, rolId, req.auth.schoolId]);
 
         if (resultRol.rowCount === 0) {
             await client.query("ROLLBACK");
@@ -148,6 +194,10 @@ router.put("/:id", async (req, res) => {
     } catch (error) {
         await client.query("ROLLBACK");
 
+        if (error.code === '23503') {
+            return res.status(400).json({ error: "Uno de los permisos no existe" });
+        }
+
         if (error.code === '23505') {
             return res.status(409).json({ error: "Ya existe otro rol con ese nombre." });
         }
@@ -163,14 +213,26 @@ router.put("/:id", async (req, res) => {
 router.delete("/:id", async (req, res) => {
     try {
         const rolId = req.params.id;
-        
+
+        if (await isSystemRole(db, rolId)) {
+            return res.status(403).json(SYSTEM_ROLE_ERROR);
+        }
+        if (!req.auth.isSuperadmin && await userHasRole(db, req.auth.userId, rolId)) {
+            return res.status(403).json(OWN_ROLE_DELETE_ERROR);
+        }
+
+        // No se puede borrar un rol que tiene permisos que uno no tiene
+        if (!(await actorCanAssignRole(req.auth, rolId))) {
+            return res.status(403).json(ESCALATION_ERROR);
+        }
+
         const queryDelete = `
             DELETE FROM rol 
-            WHERE id = $1 
+            WHERE id = $1 AND fk_school_id = $2
             RETURNING *;
         `;
         
-        const result = await db.query(queryDelete, [rolId]);
+        const result = await db.query(queryDelete, [rolId, req.auth.schoolId]);
 
         if (result.rowCount === 0) {
             return res.status(404).json({ error: "Rol no encontrado" });

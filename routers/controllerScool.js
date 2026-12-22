@@ -1,13 +1,21 @@
 import { Router } from 'express';
 import { db } from '../config/db.js';
+import { requireSuperadmin } from '../middleware/auth.js';
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { schoolSchema } from '../validation/schemas.js';
+
+// Columnas públicas del colegio: el logo (binario) se sirve solo por /api/branding
+const SCHOOL_COLUMNS = `id, name, slug, contact_email, status, primary_color, (logo IS NOT NULL) AS has_logo`;
 
 const router = Router();
+router.param('id', checkIdParam);
 
 // Obtener todas las escuelas
 router.get('/', async (req, res) => {
     try {
-        const queryGetSchools = `SELECT * FROM school ORDER BY id ASC;`; 
-        const result = await db.query(queryGetSchools);
+        const result = req.auth.isSuperadmin
+            ? await db.query(`SELECT ${SCHOOL_COLUMNS} FROM school ORDER BY id ASC;`)
+            : await db.query(`SELECT ${SCHOOL_COLUMNS} FROM school WHERE id = $1;`, [req.auth.schoolId]);
         
         res.status(200).json({
             data: result.rows
@@ -19,7 +27,7 @@ router.get('/', async (req, res) => {
 });
 
 // Crear una escuela
-router.post('/', async (req, res) => {
+router.post('/', requireSuperadmin, validate(schoolSchema), async (req, res) => {
     try {
         const { name, slug, email, status } = req.body;
 
@@ -30,7 +38,7 @@ router.post('/', async (req, res) => {
         const queryCreateSchool = `
             INSERT INTO school (name, slug, contact_email, status)
             VALUES ($1, $2, $3, $4)
-            RETURNING *;
+            RETURNING ${SCHOOL_COLUMNS};
         `;
         const values = [name, slug, email, status];
 
@@ -48,18 +56,24 @@ router.post('/', async (req, res) => {
 });
 
 // Actualizar una escuela
-router.put('/:id', async (req, res) => {
+router.put('/:id', validate(schoolSchema), async (req, res) => {
     try {
         const { id } = req.params;
         const { name, slug, email, status } = req.body;
+        const { isSuperadmin, schoolId } = req.auth;
+
+        if (!isSuperadmin && String(id) !== String(schoolId)) {
+            return res.status(404).json({ error: "Escuela no encontrada" });
+        }
 
         const queryUpdateSchool = `
             UPDATE school 
-            SET name = $1, slug = $2, contact_email = $3, status = $4
+            SET name = $1, slug = $2, contact_email = $3,
+                status = CASE WHEN $6 THEN $4 ELSE status END
             WHERE id = $5
-            RETURNING *;
+            RETURNING ${SCHOOL_COLUMNS};
         `;
-        const values = [name, slug, email, status, id];
+        const values = [name, slug, email, status, id, isSuperadmin];
 
         const result = await db.query(queryUpdateSchool, values);
 
@@ -79,14 +93,14 @@ router.put('/:id', async (req, res) => {
 });
 
 // Eliminar una escuela
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireSuperadmin, async (req, res) => {
     try {
         const { id } = req.params;
 
         const queryDeleteSchool = `
             DELETE FROM school 
             WHERE id = $1 
-            RETURNING *;
+            RETURNING ${SCHOOL_COLUMNS};
         `;
         const result = await db.query(queryDeleteSchool, [id]);
 

@@ -1,7 +1,9 @@
 import { db } from "../config/db.js";
 import { Router } from "express";
+import { checkIdParam } from '../middleware/validate.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 
 router.get("/", async (req, res) => {
     try {

@@ -1,7 +1,10 @@
 import { db } from "../config/db.js";
 import { Router } from "express";
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { academicPeriodCreateSchema, academicPeriodUpdateSchema } from '../validation/schemas.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 
 // Obtener periodos académicos
 router.get("/", async (req, res) => {
@@ -19,7 +22,7 @@ router.get("/", async (req, res) => {
 });
 
 // Crear periodo
-router.post("/", async (req, res) => {
+router.post("/", validate(academicPeriodCreateSchema), async (req, res) => {
     try {
         const { name, start_date, end_date, status, year, fk_school_id } = req.body;
         if (!name || !year || !fk_school_id) {
@@ -39,7 +42,7 @@ router.post("/", async (req, res) => {
 });
 
 // Actualizar periodo
-router.put("/:id", async (req, res) => {
+router.put("/:id", validate(academicPeriodUpdateSchema), async (req, res) => {
     try {
         const { id } = req.params;
         const { name, start_date, end_date, status, year } = req.body;
@@ -47,9 +50,9 @@ router.put("/:id", async (req, res) => {
         const query = `
             UPDATE academic_periods 
             SET name = $1, start_date = $2, end_date = $3, status = $4, year = $5 
-            WHERE id = $6 RETURNING *;
+            WHERE id = $6 AND fk_school_id = $7 RETURNING *;
         `;
-        const result = await db.query(query, [name, start_date, end_date, status, year, id]);
+        const result = await db.query(query, [name, start_date, end_date, status, year, id, req.auth.schoolId]);
 
         if (result.rowCount === 0) return res.status(404).json({ error: "Periodo no encontrado" });
         res.status(200).json({ message: "Periodo actualizado", data: result.rows[0] });
@@ -63,8 +66,8 @@ router.put("/:id", async (req, res) => {
 router.delete("/:id", async (req, res) => {
     try {
         const { id } = req.params;
-        const query = `DELETE FROM academic_periods WHERE id = $1 RETURNING *;`;
-        const result = await db.query(query, [id]);
+        const query = `DELETE FROM academic_periods WHERE id = $1 AND fk_school_id = $2 RETURNING *;`;
+        const result = await db.query(query, [id, req.auth.schoolId]);
 
         if (result.rowCount === 0) return res.status(404).json({ error: "Periodo no encontrado" });
         res.status(200).json({ message: "Periodo eliminado", data: result.rows[0] });

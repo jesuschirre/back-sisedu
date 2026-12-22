@@ -1,7 +1,11 @@
 import { db } from "../config/db.js";
 import { Router } from "express";
+import { requireSuperadmin } from '../middleware/auth.js';
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { permissionSchema } from '../validation/schemas.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 
 // Obtener catalogo de permisos
 router.get("/", async (req, res) => {
@@ -21,7 +25,7 @@ router.get("/", async (req, res) => {
 });
 
 // Crear un nuevo permiso
-router.post("/", async (req, res) => {
+router.post("/", requireSuperadmin, validate(permissionSchema), async (req, res) => {
     try {
         const { name, description, codigo } = req.body;
 
@@ -36,6 +40,14 @@ router.post("/", async (req, res) => {
         `;
         
         const result = await db.query(queryCreate, [name, description, codigo]);
+
+        // El rol de administrador de cada colegio tiene siempre todo el catálogo
+        await db.query(
+            `INSERT INTO rol_permission (fk_rol_id, fk_permission_id, fk_school_id)
+             SELECT r.id, $1, r.fk_school_id FROM rol r WHERE r.is_system
+             ON CONFLICT DO NOTHING`,
+            [result.rows[0].id]
+        );
 
         res.status(201).json({
             message: "Permiso creado con éxito",
@@ -53,7 +65,7 @@ router.post("/", async (req, res) => {
 });
 
 // ctualizar un permiso existente
-router.put("/:id", async (req, res) => {
+router.put("/:id", requireSuperadmin, validate(permissionSchema), async (req, res) => {
     try {
         const permissionId = req.params.id;
         const { name, description, codigo } = req.body;
@@ -91,7 +103,7 @@ router.put("/:id", async (req, res) => {
 });
 
 // Eliminar un permiso
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireSuperadmin, async (req, res) => {
     try {
         const permissionId = req.params.id;
 

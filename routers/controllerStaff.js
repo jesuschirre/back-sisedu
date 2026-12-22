@@ -1,7 +1,10 @@
 import { Router } from "express";
 import { db } from "../config/db.js";
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { staffSchema } from '../validation/schemas.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 
 // Obtener todo el personal por Escuela
 router.get("/", async (req, res) => {
@@ -35,7 +38,7 @@ router.get("/", async (req, res) => {
 });
 
 // Crear Persona y Personal (Staff)
-router.post("/", async (req, res) => {
+router.post("/", validate(staffSchema), async (req, res) => {
     const client = await db.connect();
 
     try {
@@ -82,7 +85,7 @@ router.post("/", async (req, res) => {
 });
 
 // Actualizar Persona y Personal
-router.put("/:id", async (req, res) => {
+router.put("/:id", validate(staffSchema), async (req, res) => {
     const client = await db.connect();
 
     try {
@@ -91,7 +94,7 @@ router.put("/:id", async (req, res) => {
 
         await client.query("BEGIN");
 
-        const findStaff = await client.query(`SELECT fk_people_id FROM staff WHERE id = $1`, [staffId]);
+        const findStaff = await client.query(`SELECT t.fk_people_id FROM staff t JOIN people p ON p.id = t.fk_people_id WHERE t.id = $1 AND p.fk_school_id = $2`, [staffId, req.auth.schoolId]);
         
         if (findStaff.rowCount === 0) {
             await client.query("ROLLBACK");
@@ -138,11 +141,11 @@ router.delete("/:id", async (req, res) => {
         
         const queryDelete = `
             DELETE FROM people 
-            WHERE id = $1 
+            WHERE id = $1 AND fk_school_id = $2
             RETURNING *;
         `;
         
-        const result = await db.query(queryDelete, [peopleId]);
+        const result = await db.query(queryDelete, [peopleId, req.auth.schoolId]);
 
         if (result.rowCount === 0) {
             return res.status(404).json({ error: "Personal no encontrado" });

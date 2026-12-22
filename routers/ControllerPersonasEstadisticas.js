@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { db } from "../config/db.js";
+import { checkIdParam } from '../middleware/validate.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 // Obtener estadísticas y conteos generales por Escuela
 router.get("/", async (req, res) => {
     try {

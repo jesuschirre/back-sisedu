@@ -1,7 +1,11 @@
 import { db } from "../config/db.js";
 import { Router } from "express";
+import { requireSuperadmin } from '../middleware/auth.js';
+import { validate, checkIdParam } from '../middleware/validate.js';
+import { moduleSchema } from '../validation/schemas.js';
 
 const router = Router();
+router.param('id', checkIdParam);
 
 
 // Obtener todos los módulos
@@ -23,7 +27,7 @@ router.get("/", async (req, res) => {
 });
 
 //  Crear un nuevo módulo
-router.post("/", async (req, res) => {
+router.post("/", requireSuperadmin, validate(moduleSchema), async (req, res) => {
     try {
         const { name } = req.body;
         
@@ -55,7 +59,7 @@ router.post("/", async (req, res) => {
 });
 
 // Actualizar un módulo existente
-router.put("/:id", async (req, res) => {
+router.put("/:id", requireSuperadmin, validate(moduleSchema), async (req, res) => {
     try {
         const moduleId = req.params.id;
         const { name } = req.body;
@@ -93,7 +97,7 @@ router.put("/:id", async (req, res) => {
 });
 
 // Eliminar un módulo
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireSuperadmin, async (req, res) => {
     try {
         const moduleId = req.params.id;
 
